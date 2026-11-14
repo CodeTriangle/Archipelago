@@ -1,6 +1,7 @@
 """
 Everyone's favorite part of every python library: miscellaneous utility functions anc classes.
 """
+from enum import StrEnum
 
 import functools
 import typing
@@ -53,3 +54,14 @@ def maximum_gap(counter: list[int]) -> int:
         counter,
         initial=(0, 0)
     )[0]
+
+class OptionOperator(StrEnum):
+    EQ = '=='
+    NE = '!='
+    LT = '<'
+    GT = '>'
+    LE = '<='
+    GE = '>='
+    AND = '&'
+    NAND = '!&'
+    OR = '|'
