@@ -635,7 +635,7 @@ class ListInfo:
         if area != None:
             try:
                 self.location_groups[area_name].append(kill_location)
-                self.location_groups[f"{area_name} Monster Defeats"].append(kill_location)
+                self.location_groups[f"{area_name} Monster Fibula"].append(kill_location)
             except KeyError:
                 print(f"Cannot add location '{name}' in area '{area}'")
 
