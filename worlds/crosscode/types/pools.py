@@ -145,28 +145,7 @@ class Pools:
         if include is None:
             return True
 
-<<<<<<< HEAD
-        # This is where we check the item conditions.
-        # These are manually coded for now.
-        # The default is to include the item.
-        # Return false if at any point it is discovered we shouldn't.
-
-        result = True
-
-        for var in ("dlc", "trade", "shop", "arena", "chest", "quest", "botanics", "combat", "kill"):
-            val = metadata.get(var)
-
-            if val is None:
-                continue
-
-            if val != self.options.get(var):
-                result = False
-                break
-
-        return result
-=======
         return check_stateless(self.world.player, include, None, self.world)
->>>>>>> unpool
 
     def pull_items_from_pool(self, name: str, rand: Random, k=1) -> list[ItemData]:
         population, weights = self._item_pool_lists[name]
