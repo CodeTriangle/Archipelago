@@ -8,14 +8,15 @@ import typing
 
 from BaseClasses import ItemClassification
 
-from .parse import JsonParser
+from .parse import JsonParser, JsonParserError
 from .context import Context
 from .util import BASE_ID, DYNAMIC_ITEM_AREA_OFFSET, RESERVED_ITEM_IDS
 from .markers import Marker, MarkerGenerator
 
 from ..types.items import ItemData, ProgressiveItemChainSingle, SingleItemData, ItemPoolEntry, ProgressiveItemChain
+from ..types.enemies import Enemy
 from ..types.locations import AccessInfo, LocationData
-from ..types.condition import Condition, NeverCondition, RegionCondition, OrCondition, AndCondition, ShopSlotCondition
+from ..types.condition import Condition, ItemCondition, NeverCondition, RegionCondition, OrCondition, AndCondition, ShopSlotCondition, OptionCondition
 from ..types.shops import ShopData
 
 class LocationCategory(StrEnum):
@@ -69,6 +70,8 @@ class ListInfo:
     region_botanics_amounts: dict[str, dict[str, int]] # { mode => { region => number of plants } }
     botanics_internal_names_to_ids: dict[str, int]
 
+    enemies: dict[str, Enemy]
+
     progressive_chains: dict[str, ProgressiveItemChain]
     progressive_items: dict[str, ItemData]
 
@@ -114,6 +117,8 @@ class ListInfo:
 
         self.region_botanics_amounts = defaultdict(lambda: defaultdict(lambda: 0))
         self.botanics_internal_names_to_ids = {}
+
+        self.enemies = {}
 
         self.json_parser = JsonParser(self.ctx)
         self.json_parser.single_items_dict = self.single_items_dict
@@ -164,6 +169,8 @@ class ListInfo:
         self.__add_item_group_list(self.ctx.rando_data["itemGroups"])
 
         self.__add_botanics(file["botanics"])
+
+        self.__add_enemies(file["enemies"])
 
         self.__add_vars(self.ctx.rando_data["vars"])
 
@@ -234,7 +241,7 @@ class ListInfo:
 
         location_names: list[str] = []
 
-        metadata = raw_loc.get("metadata", None)
+        include = self.json_parser.parse_include_condition(raw_loc)
 
         access_info = self.json_parser.parse_location_access_info(raw_loc)
 
@@ -253,7 +260,7 @@ class ListInfo:
                 name=full_name,
                 code=locid,
                 area=area,
-                metadata=metadata,
+                include=include,
                 access=access_info
             )
 
@@ -283,7 +290,7 @@ class ListInfo:
                 name=f"{name} (Event)",
                 code=None,
                 area=None,
-                metadata=metadata,
+                include=include,
                 access=access_info,
             )
             self.events_data[event_name] = event
@@ -343,8 +350,7 @@ class ListInfo:
 
         real_name = dbentry["name"]["en_US"]
 
-        metadata = raw_shop.get("metadata", {})
-        metadata["shop"] = True
+        include = self.json_parser.parse_include_condition(raw_shop)
         access_info = self.json_parser.parse_location_access_info(raw_shop)
 
         shop_locs = self.per_shop_locations[shop_display_name]
@@ -352,9 +358,7 @@ class ListInfo:
         by_shop_name =  f"Shop Unlock: {shop_base_name}"
         by_shop_item = self.__add_shop_unlock_item(by_shop_name)
         if shop_name not in self.shop_unlock_by_shop:
-            # if the shop unlock already exists do nothing
-            # THIS IS A HACK and MUST BE REPLACED with a more permanent solution when metadata is phased out
-            self.shop_unlock_by_shop[shop_name] = ItemPoolEntry(by_shop_item, 1, metadata)
+            self.shop_unlock_by_shop[shop_name] = ItemPoolEntry(by_shop_item, 1, include)
             self.descriptions[by_shop_item.combo_id] = {
                 "en_US": f"Unlocks \\c[3]all item slots\\c[0] in the shop \\c[3]{real_name}\\c[0]."
             }
@@ -380,7 +384,7 @@ class ListInfo:
                 name=slot_location_name,
                 code=locid,
                 area=area,
-                metadata=metadata,
+                include=include,
                 access=AccessInfo(
                     region={ name: shop_display_name for name in access_info.region },
                     cond=[ShopSlotCondition(shop_name, item_id)],
@@ -397,7 +401,7 @@ class ListInfo:
 
             by_shop_and_id_name = f"Slot Unlock: {item_name} ({shop_display_name})"
             by_shop_and_id_item = self.__add_shop_unlock_item(by_shop_and_id_name)
-            self.shop_unlock_by_shop_and_id[shop_name, item_id] = ItemPoolEntry(by_shop_and_id_item, 1, metadata)
+            self.shop_unlock_by_shop_and_id[shop_name, item_id] = ItemPoolEntry(by_shop_and_id_item, 1, include)
 
             slots_item_group.append(by_shop_and_id_item)
             this_shop_item_group.append(by_shop_and_id_item)
@@ -421,7 +425,7 @@ class ListInfo:
                     name=item_type_location_name,
                     code=locid,
                     area=None,
-                    metadata=metadata,
+                    include=include,
                     access=AccessInfo(
                         region={ name: "Menu" for name in access_info.region },
                         cond=[
@@ -432,7 +436,7 @@ class ListInfo:
 
                 by_id_name = f"Global Slot Unlock: {item_name}"
                 by_id_item = self.__add_shop_unlock_item(by_id_name)
-                self.shop_unlock_by_id[item_id] = ItemPoolEntry(by_id_item, 1, metadata)
+                self.shop_unlock_by_id[item_id] = ItemPoolEntry(by_id_item, 1, include)
                 self.global_shop_locations[item_id] = global_location
 
                 global_item_group.append(by_id_item)
@@ -455,7 +459,7 @@ class ListInfo:
             internal_name=shop_name,
             name=shop_display_name,
             access=access_info,
-            metadata=metadata
+            include=include,
         )
 
     def __add_shop_list(self, loc_list: dict[str, dict[str, typing.Any]]):
@@ -481,10 +485,12 @@ class ListInfo:
         pool: list[ItemPoolEntry] = []
         for data in raw:
             item = self.__add_reward(data["item"])
+            include = self.json_parser.parse_include_condition(data)
+
             pool.append(ItemPoolEntry(
                 item=item,
                 quantity=data.get("quantity", 1),
-                metadata=data.get("metadata", None)
+                include=include,
             ))
 
         self.item_pools[name] = pool
@@ -513,7 +519,7 @@ class ListInfo:
         name = f"Botanics: {name}"
         area = raw["location"].get("area", None)
         internal_name = raw["location"].get("name", None)
-        metadata = { "botanics": True } | raw.get("metadata", {})
+        include = self.json_parser.parse_include_condition(raw)
         area_name = self.ctx.area_names[area]
         code = self.__get_or_allocate_location_id(name)
 
@@ -522,7 +528,7 @@ class ListInfo:
             code=code,
             access=AccessInfo(region=raw["region"], cond=None),
             area=area,
-            metadata=metadata,
+            include=include,
         )
 
         self.botanics_internal_names_to_ids[internal_name] = code
@@ -543,6 +549,101 @@ class ListInfo:
     def __add_botanics(self, raw: dict[str, dict[str, typing.Any]]):
         for name, plant in raw.items():
             self.__add_plant(name, plant)
+
+    def __add_enemy(self, raw: dict[str, typing.Any]):
+        try:
+            name = raw["name"]
+            area = raw["area"]
+            area_name = self.ctx.area_names[area]
+            internal_name = raw["id"]
+            level = raw["level"]
+        except KeyError:
+            raise JsonParserError(raw, raw, "", f"Enemy specification lacks an essential parameter: {raw}")
+
+        if "region" in raw:
+            first_encounter_access = grind_access = self.json_parser.parse_location_access_info(raw)
+        else:
+            if "firstEncounter" in raw:
+                first_encounter_access = self.json_parser.parse_location_access_info(raw["firstEncounter"])
+            else:
+                raise JsonParserError(raw, raw, "first encounter", f"Enemy must at least have a first encounter")
+
+            if "grind" in raw:
+                grind_access = self.json_parser.parse_location_access_info(raw["grind"])
+            else:
+                grind_access = None
+
+        include = self.json_parser.parse_include_condition(raw) or []
+        first_encounter_event = LocationData(
+            name=f"First Encounter: {name} (Event)",
+            code=None,
+            access=first_encounter_access,
+            area=area,
+            include=include + [OrCondition([
+                OptionCondition(name="monster_fibula_randomization"),
+                OptionCondition(name="combat_logic")
+            ])],
+        )
+
+        self.events_data[first_encounter_event.name] = first_encounter_event
+
+        if grind_access is not None:
+            grind_event = LocationData(
+                name=f"Grind: {name} (Event)",
+                code=None,
+                access=grind_access,
+                area=area,
+                include=include + [
+                    OptionCondition(name="combat_logic")
+                ],
+            )
+
+            self.events_data[grind_event.name] = grind_event
+        else:
+            grind_event = None
+
+        kill_loc_name = f"Monster Fibula: {name}"
+        kill_loc_id = self.__get_or_allocate_location_id(kill_loc_name)
+        kill_location = LocationData(
+            name=kill_loc_name,
+            code=kill_loc_id,
+            access=AccessInfo(
+                region={ name: "Menu" for name in first_encounter_access.region },
+                cond=[
+                    ItemCondition(first_encounter_event.name)
+                ],
+            ),
+            area=raw["area"],
+            include=include + [
+                OptionCondition(name="monster_fibula_randomization"),
+            ],
+        )
+
+        enemy = Enemy(
+            name=name,
+            area=area,
+            internal_name=internal_name,
+            level=level,
+            first_encounter_event_name=first_encounter_event.name,
+            grind_event_name=grind_event.name if grind_event is not None else None
+        )
+
+        self.locations_data[kill_loc_name] = kill_location
+        self.pool_locations.append(kill_location)
+        self.location_groups["Monster Fibula"].append(kill_location)
+
+        if area != None:
+            try:
+                self.location_groups[area_name].append(kill_location)
+                self.location_groups[f"{area_name} Monster Fibula"].append(kill_location)
+            except KeyError:
+                print(f"Cannot add location '{name}' in area '{area}'")
+
+        self.enemies[name] = enemy
+
+    def __add_enemies(self, raw: dict[str, dict[str, typing.Any]]):
+        for enemy in raw.values():
+            self.__add_enemy(enemy)
 
     def __add_reward(self, reward: list[dict[str, typing.Any]]) -> ItemData:
         """
